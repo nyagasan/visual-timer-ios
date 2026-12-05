@@ -217,7 +217,9 @@ struct ContentView: View {
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.width
                 } action: { width in
-                    lcdWidth = width
+                    // Ignore sub-point jitter: the digit font size is derived from this width, so
+                    // reacting to every fractional change feeds back into layout without end.
+                    if abs(width - lcdWidth) > 2 { lcdWidth = width }
                 }
 
             ScaleLabels()
