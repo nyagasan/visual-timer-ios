@@ -1,0 +1,114 @@
+# XcodeGen project definition — generate VisualTimer.xcodeproj with:
+#   brew install xcodegen && xcodegen generate
+# See README.md. Nothing here has been built yet (authored on Linux without Xcode).
+name: VisualTimer
+
+options:
+  bundleIdPrefix: com.naga
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    # Set your Team ID here (or in Xcode › Signing & Capabilities) before building on device.
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Swift 6 compiler in Swift 5 language mode: avoids strict-concurrency errors that
+    # could not be checked without a compiler. Migrate to 6 after the first green build.
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+packages:
+  TimerCore:
+    path: Shared/TimerCore
+
+targets:
+  VisualTimer:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Shared/Sources
+        group: Shared
+    dependencies:
+      - package: TimerCore
+        product: TimerCore
+      - target: VisualTimerWidgets
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        PRODUCT_NAME: VisualTimer
+        PRODUCT_BUNDLE_IDENTIFIER: com.naga.visualtimer
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: App/VisualTimer.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+
+  VisualTimerWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared/Sources
+        group: Shared
+    dependencies:
+      - package: TimerCore
+        product: TimerCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_NAME: VisualTimerWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.naga.visualtimer.widgets
+        INFOPLIST_FILE: Widgets/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Widgets/VisualTimerWidgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        # Lets Shared/Sources/TimerIntents.swift compile its extension-side fallback.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
+
+  # Runs the pure TimerCore tests inside Xcode (⌘U). The same files also run with
+  # `swift test` from Shared/TimerCore.
+  VisualTimerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Shared/TimerCore/Tests/TimerCoreTests
+    dependencies:
+      - package: TimerCore
+        product: TimerCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.naga.visualtimer.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  VisualTimer:
+    build:
+      targets:
+        VisualTimer: all
+        VisualTimerWidgets: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - VisualTimerTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
