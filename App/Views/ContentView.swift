@@ -2,40 +2,19 @@ import SwiftUI
 import UIKit
 import TimerCore
 
-/// Main screen — a SwiftUI port of `original/visual-timer.html`:
-/// header (sound / fullscreen), mode tabs, LCD device (status · %, HH:MM:SS, 40 bars,
-/// scale, brand row), hint, ±adjust, start/reset, quick presets, interval settings, options.
+/// Main screen, built from standard iOS components (Human Interface Guidelines):
+/// segmented mode picker, a large time readout with the 40-bar meter, standard bordered
+/// buttons, steppers for the interval settings and a wheel-picker sheet for editing the time.
+/// Settings (sound, bar direction, alarm permission) live in a sheet behind the toolbar gear.
 struct ContentView: View {
     @Environment(TimerCoordinator.self) private var timer
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var isFullscreen = false
-    @State private var lcdWidth: CGFloat = 300
-
-    // Inline HH:MM:SS editing (HTML: inputs + commit on blur).
-    @FocusState private var focus: Field?
-    @State private var digitDraft = ["00", "00", "00"]
-    @State private var editingDigits = false
-    @State private var digitsDirty = false
-
-    // Interval settings text fields.
-    @State private var workText = ""
-    @State private var restText = ""
-    @State private var cyclesText = ""
-
-    enum Field: Hashable {
-        case hours, minutes, seconds, work, rest, cycles
-
-        var digitIndex: Int? {
-            switch self {
-            case .hours: return 0
-            case .minutes: return 1
-            case .seconds: return 2
-            default: return nil
-            }
-        }
-    }
+    @State private var showingSettings = false
+    @State private var showingTimeEditor = false
+    @ScaledMetric(relativeTo: .largeTitle) private var timeFontSize: CGFloat = 64
 
     var body: some View {
         let snap = timer.snapshot
@@ -43,58 +22,67 @@ struct ContentView: View {
 
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header(snap)
+                VStack(spacing: 20) {
                     if !isFullscreen {
-                        tabs(snap)
+                        modePicker(snap)
                     }
-                    device(snap)
-                        .padding(.top, isFullscreen ? 24 : 0)
-                    if !isFullscreen {
-                        hint(snap)
-                        if snap.mode != .stopwatch {
-                            adjustRow(snap)
-                        }
-                    }
-                    controls(snap)
+                    timeCard(snap)
                     if !isFullscreen {
                         if snap.mode != .stopwatch {
-                            presetSection(snap)
+                            adjustButtons(snap)
+                            presetGrid(snap)
                         }
                         if snap.mode == .interval {
-                            intervalSection(snap)
+                            intervalCard(snap)
                         }
-                        optionsSection(snap)
                     }
                 }
-                .padding(.horizontal, isFullscreen ? 12 : 20)
-                .padding(.vertical, 12)
-                .frame(maxWidth: isFullscreen ? .infinity : 720)
+                .padding(.horizontal)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Palette.background.ignoresSafeArea())
-            .foregroundStyle(Palette.text)
-            .toolbar(.hidden, for: .navigationBar)
+            .background(Color(.systemGroupedBackground))
+            .safeAreaInset(edge: .bottom) {
+                controls(snap)
+            }
+            .navigationTitle("Visual Timer")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("完了") { focus = nil }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        isFullscreen.toggle()
+                    } label: {
+                        Image(systemName: isFullscreen
+                              ? "arrow.down.right.and.arrow.up.left"
+                              : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .accessibilityLabel(isFullscreen ? "全画面を終了" : "全画面")
+
+                    Button {
+                        showingSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("設定")
                 }
             }
         }
         .statusBarHidden(isFullscreen)
         .persistentSystemOverlays(isFullscreen ? .hidden : .automatic)
-        .onChange(of: focus) { old, new in
-            focusChanged(from: old, to: new)
-        }
         .onChange(of: isFullscreen) { _, full in
             UIApplication.shared.isIdleTimerDisabled = full
         }
-        .onChange(of: timer.config) { _, _ in
-            syncIntervalTexts()
+        .sheet(isPresented: $showingSettings) {
+            SettingsView()
         }
-        .onAppear { syncIntervalTexts() }
+        .sheet(isPresented: $showingTimeEditor) {
+            TimeEditorSheet(initial: timer.snapshot.displaySeconds) { hours, minutes, seconds in
+                timer.commitDigits(hours: hours, minutes: minutes, seconds: seconds)
+            }
+            .presentationDetents([.height(340)])
+        }
         // ~10 Hz refresh while running. Values are derived from dates on every frame,
         // so a late/missed tick never causes drift.
         .task(id: shouldTick) {
@@ -106,437 +94,301 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Header / tabs
+    // MARK: - Mode
 
-    private func header(_ snap: TimerSnapshot) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Visual Timer")
-                    .font(.system(size: 25, weight: .bold))
-                Text("TIME MANAGEMENT")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.secondary)
-            }
-            Spacer()
-            Button(snap.sound ? "♫" : "♩") { timer.toggleSound() }
-                .buttonStyle(CardButtonStyle(fillsWidth: false))
-                .accessibilityLabel("終了音")
-            Button("⛶") { isFullscreen.toggle() }
-                .buttonStyle(CardButtonStyle(fillsWidth: false))
-                .accessibilityLabel("全画面")
-        }
-    }
-
-    private func tabs(_ snap: TimerSnapshot) -> some View {
-        HStack(spacing: 4) {
+    private func modePicker(_ snap: TimerSnapshot) -> some View {
+        Picker("計測モード", selection: Binding(
+            get: { snap.mode },
+            set: { timer.setMode($0) }
+        )) {
             ForEach(TimerMode.allCases, id: \.self) { mode in
-                let active = mode == snap.mode
-                Button {
-                    focus = nil
-                    timer.setMode(mode)
-                } label: {
-                    Text(mode.tabTitle)
-                        .font(.system(size: 14))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(active ? Color.white : Color.clear)
-                                .shadow(color: .black.opacity(active ? 0.07 : 0), radius: 2, y: 1)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(snap.isRunning)
-                .opacity(snap.isRunning && !active ? 0.45 : 1)
-                .accessibilityAddTraits(active ? .isSelected : [])
+                Text(mode.tabTitle).tag(mode)
             }
         }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.tabs))
-        .padding(.top, 26)
-        .padding(.bottom, 18)
-        .accessibilityLabel("計測モード")
+        .pickerStyle(.segmented)
     }
 
-    // MARK: - Device / LCD
+    // MARK: - Time readout
 
-    private var isCompact: Bool { lcdWidth < 440 }
-
-    /// HTML uses `clamp(36px, 10vw, 82px)`; on a phone that leaves the LCD half empty, so the
-    /// size is fitted to the LCD width instead (same 36…82 clamp, larger in fullscreen).
-    private var digitFontSize: CGFloat {
-        let fitted = lcdWidth / 5.0
-        return isFullscreen ? max(36, min(140, fitted)) : max(36, min(82, fitted))
-    }
-
-    private func device(_ snap: TimerSnapshot) -> some View {
-        VStack(spacing: 0) {
-            lcd(snap)
-            HStack {
-                Text("VISUAL BAR TIMER")
-                Spacer()
-                Text(snap.phaseLabel)
-            }
-            .font(.system(size: 10, design: .monospaced))
-            .tracking(2)
-            .padding(.top, 13)
-        }
-        .padding(16)
-        .background {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Palette.deviceEdge)
-                    .offset(y: 5)
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Palette.device)
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Palette.deviceEdge, lineWidth: 1)
-            }
-        }
-        .padding(.bottom, 5)
-    }
-
-    private func lcd(_ snap: TimerSnapshot) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(snap.statusText)
+    private func timeCard(_ snap: TimerSnapshot) -> some View {
+        VStack(spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(statusText(snap))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Text("\(snap.percent)%")
+                    .font(.subheadline.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            .font(.system(size: 12, design: .monospaced))
-            .tracking(1)
 
-            digits(snap)
-                .padding(.vertical, 22)
+            timeReadout(snap)
 
-            BarMeter(fraction: snap.fraction, reverse: snap.reverse, gap: isCompact ? 2 : 3)
-                .frame(height: isFullscreen ? 72 : (isCompact ? 36 : 46))
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.width
-                } action: { width in
-                    lcdWidth = width
-                }
+            BarMeter(
+                fraction: snap.fraction,
+                reverse: snap.reverse,
+                gap: 2,
+                fill: .accentColor,
+                track: Color(.tertiarySystemFill)
+            )
+            .frame(height: isFullscreen ? 64 : 36)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
 
-            ScaleLabels()
-                .padding(.top, 8)
+            Text(snap.hint)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
-        .padding(isCompact ? 12 : 20)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Palette.lcd)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Palette.lcdEdge, lineWidth: 2)
-                )
-        }
-        // HTML `.flash { animation: flash .8s alternate infinite }` → opacity 1 ↔ 0.5 when END.
-        .phaseAnimator([1.0, 0.5]) { content, value in
-            content.opacity(snap.isFinished ? value : 1)
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .phaseAnimator(snap.isFinished ? [1.0, 0.55] : [1.0]) { content, value in
+            content.opacity(value)
         } animation: { _ in
             .easeInOut(duration: 0.8)
         }
     }
 
-    private func digits(_ snap: TimerSnapshot) -> some View {
-        HStack(spacing: 0) {
-            digitField(0, snap: snap)
-            Text(":")
-            digitField(1, snap: snap)
-            Text(":")
-            digitField(2, snap: snap)
-        }
-        .font(.system(size: digitFontSize, weight: .regular, design: .monospaced))
-        .tracking(-3 * digitFontSize / 82)
-        .lineLimit(1)
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: snap.isEditable ? .contain : .ignore)
-        .accessibilityLabel(snap.isEditable ? "" : snap.timeText)
-    }
-
     @ViewBuilder
-    private func digitField(_ index: Int, snap: TimerSnapshot) -> some View {
-        let field: Field = [Field.hours, .minutes, .seconds][index]
-        if snap.isEditable {
-            TextField(
-                snap.digits[index],
-                text: Binding(
-                    get: { editingDigits ? digitDraft[index] : snap.digits[index] },
-                    set: { newValue in
-                        digitDraft[index] = String(newValue.filter { $0.isASCII && $0.isNumber }.prefix(2))
-                        digitsDirty = true
-                    }
-                )
-            )
-            .keyboardType(.numberPad)
-            .multilineTextAlignment(.center)
-            .focused($focus, equals: field)
-            .frame(width: digitFontSize * 1.35)
-            .accessibilityLabel(["時間", "分", "秒"][index])
-        } else {
-            Text(snap.digits[index])
-                .frame(width: digitFontSize * 1.35)
-        }
-    }
-
-    // MARK: - Hint / adjust / controls
-
-    private func hint(_ snap: TimerSnapshot) -> some View {
-        Text(snap.hint)
-            .font(.system(size: 12))
-            .foregroundStyle(Palette.secondary)
+    private func timeReadout(_ snap: TimerSnapshot) -> some View {
+        let size = isFullscreen ? timeFontSize * 1.6 : timeFontSize
+        let text = Text(snap.timeText)
+            .font(.system(size: size, weight: .light, design: .rounded))
+            .monospacedDigit()
+            .minimumScaleFactor(0.4)
+            .lineLimit(1)
             .frame(maxWidth: .infinity)
-            .padding(.top, 17)
-            .padding(.bottom, 10)
+
+        if snap.isEditable {
+            Button {
+                showingTimeEditor = true
+            } label: {
+                text
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("残り時間 \(snap.timeText)")
+            .accessibilityHint("ダブルタップで時間を編集")
+        } else {
+            text
+                .accessibilityLabel(snap.mode == .stopwatch ? "経過時間 \(snap.timeText)" : "残り時間 \(snap.timeText)")
+        }
     }
 
-    private func adjustRow(_ snap: TimerSnapshot) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+    private func statusText(_ snap: TimerSnapshot) -> String {
+        let state: String
+        switch snap.status {
+        case .ready: state = "待機中"
+        case .running: state = "実行中"
+        case .paused: state = "一時停止中"
+        case .finished: state = "終了"
+        }
+        if snap.mode == .interval {
+            let phase = snap.phase == .work ? "作業" : "休憩"
+            return "\(phase) \(snap.cycle)/\(snap.cycles) ・ \(state)"
+        }
+        return state
+    }
+
+    // MARK: - Adjust / presets
+
+    /// 4 columns normally, 2 at accessibility text sizes so labels are not truncated.
+    private var gridColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4)
+    }
+
+    private func adjustButtons(_ snap: TimerSnapshot) -> some View {
+        LazyVGrid(columns: gridColumns, spacing: 8) {
             ForEach(TimerConfig.adjustSteps, id: \.self) { step in
-                Button(adjustLabel(step)) {
-                    commitPendingEdits()
+                Button {
                     timer.adjust(by: step)
+                } label: {
+                    Text(step < 0 ? "−\(-step / 60)分" : "＋\(step / 60)分")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CardButtonStyle())
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .buttonBorderShape(.capsule)
             }
         }
     }
 
-    private func adjustLabel(_ seconds: Int) -> String {
-        seconds < 0 ? "−\(-seconds / 60)分" : "＋\(seconds / 60)分"
-    }
-
-    private func controls(_ snap: TimerSnapshot) -> some View {
-        HStack(spacing: 8) {
-            Button(snap.primaryButtonTitle) {
-                commitPendingEdits()
-                timer.toggle()
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .keyboardShortcut(.space, modifiers: [])
-
-            Button("↺ リセット") {
-                focus = nil
-                timer.reset()
-            }
-            .buttonStyle(CardButtonStyle(fillsWidth: false, padding: 16))
-            .keyboardShortcut("r", modifiers: [])
-            .accessibilityLabel("リセット")
-        }
-        .padding(.top, 12)
-    }
-
-    // MARK: - Sections
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Rectangle()
-                .fill(Palette.divider)
-                .frame(height: 1)
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .padding(.top, 18)
-                .padding(.bottom, 12)
-            content()
-        }
-        .padding(.top, 26)
-    }
-
-    private func settingRow<Trailing: View>(_ label: String, @ViewBuilder trailing: () -> Trailing) -> some View {
-        HStack {
-            Text(label)
-            Spacer()
-            trailing()
-        }
-        .padding(.vertical, 10)
-    }
-
-    private func presetSection(_ snap: TimerSnapshot) -> some View {
+    private func presetGrid(_ snap: TimerSnapshot) -> some View {
         let selectedSeconds = snap.mode == .interval ? timer.config.work : timer.config.down
-        return section("クイック設定") {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("クイック設定")
+                .font(.headline)
+            LazyVGrid(columns: gridColumns, spacing: 8) {
                 ForEach(TimerConfig.presetMinutes, id: \.self) { minutes in
+                    let isSelected = minutes * 60 == selectedSeconds
                     Button {
-                        focus = nil
                         timer.applyPreset(minutes: minutes)
                     } label: {
                         VStack(spacing: 0) {
-                            Text("\(minutes)").font(.system(size: 20))
-                            Text("min").font(.system(size: 11))
+                            Text("\(minutes)")
+                                .font(.title3.weight(isSelected ? .bold : .regular))
+                            Text("分")
+                                .font(.caption2)
                         }
+                        .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(CardButtonStyle(selected: minutes * 60 == selectedSeconds))
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.roundedRectangle(radius: 14))
+                    .controlSize(.large)
+                    .tint(isSelected ? Color.accentColor : Color.secondary)
                     .disabled(snap.isRunning)
+                    .accessibilityLabel("\(minutes)分")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Interval
+
+    private func intervalCard(_ snap: TimerSnapshot) -> some View {
+        let config = timer.config
+        let locked = snap.isRunning
+        return VStack(spacing: 0) {
+            Stepper(
+                value: Binding(
+                    get: { max(1, Int((Double(config.work) / 60).rounded())) },
+                    set: { timer.setInterval(workMinutes: $0) }
+                ),
+                in: 1...TimerConfig.maxPhaseMinutes
+            ) {
+                LabeledContent("作業", value: "\(Int((Double(config.work) / 60).rounded())) 分")
+            }
+            .padding(.vertical, 10)
+            Divider()
+            Stepper(
+                value: Binding(
+                    get: { max(1, Int((Double(config.rest) / 60).rounded())) },
+                    set: { timer.setInterval(restMinutes: $0) }
+                ),
+                in: 1...TimerConfig.maxPhaseMinutes
+            ) {
+                LabeledContent("休憩", value: "\(Int((Double(config.rest) / 60).rounded())) 分")
+            }
+            .padding(.vertical, 10)
+            Divider()
+            Stepper(
+                value: Binding(
+                    get: { config.cycles },
+                    set: { timer.setInterval(cycles: $0) }
+                ),
+                in: 1...TimerConfig.maxCycles
+            ) {
+                LabeledContent("繰り返し", value: "\(config.cycles) 回")
+            }
+            .padding(.vertical, 10)
+            Divider()
+            Text(config.intervalSummary)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 10)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .disabled(locked)
+        .opacity(locked ? 0.5 : 1)
+    }
+
+    // MARK: - Controls
+
+    private func controls(_ snap: TimerSnapshot) -> some View {
+        let primary = primaryLabel(snap)
+        return HStack(spacing: 12) {
+            Button {
+                timer.toggle()
+            } label: {
+                Label(primary.title, systemImage: primary.symbol)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.space, modifiers: [])
+
+            Button {
+                timer.reset()
+            } label: {
+                Label("リセット", systemImage: "arrow.counterclockwise")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 24)
+            }
+            .buttonStyle(.bordered)
+            .keyboardShortcut("r", modifiers: [])
+            .accessibilityLabel("リセット")
+        }
+        .controlSize(.extraLarge)
+        .buttonBorderShape(.capsule)
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+    }
+
+    private func primaryLabel(_ snap: TimerSnapshot) -> (title: String, symbol: String) {
+        if snap.isRunning { return ("一時停止", "pause.fill") }
+        if snap.isFinished { return ("もう一度", "play.fill") }
+        if snap.status == .paused { return ("再開", "play.fill") }
+        return ("スタート", "play.fill")
+    }
+}
+
+/// Wheel pickers for hours / minutes / seconds.
+private struct TimeEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let onCommit: (Int, Int, Int) -> Void
+
+    @State private var hours: Int
+    @State private var minutes: Int
+    @State private var seconds: Int
+
+    init(initial: Int, onCommit: @escaping (Int, Int, Int) -> Void) {
+        self.onCommit = onCommit
+        _hours = State(initialValue: min(99, initial / 3600))
+        _minutes = State(initialValue: (initial % 3600) / 60)
+        _seconds = State(initialValue: initial % 60)
+    }
+
+    var body: some View {
+        NavigationStack {
+            HStack(spacing: 0) {
+                wheel("時間", value: $hours, range: 0...99)
+                wheel("分", value: $minutes, range: 0...59)
+                wheel("秒", value: $seconds, range: 0...59)
+            }
+            .padding(.horizontal)
+            .navigationTitle("時間を設定")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("キャンセル") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完了") {
+                        onCommit(hours, minutes, seconds)
+                        dismiss()
+                    }
                 }
             }
         }
     }
 
-    private func intervalSection(_ snap: TimerSnapshot) -> some View {
-        section("インターバル設定") {
-            settingRow("作業時間（分）") { numberField($workText, field: .work, decimal: true, running: snap.isRunning) }
-            settingRow("休憩時間（分）") { numberField($restText, field: .rest, decimal: true, running: snap.isRunning) }
-            settingRow("繰り返し回数") { numberField($cyclesText, field: .cycles, decimal: false, running: snap.isRunning) }
-            Text(timer.config.intervalSummary)
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.secondary)
-        }
-    }
-
-    private func numberField(_ text: Binding<String>, field: Field, decimal: Bool, running: Bool) -> some View {
-        TextField("", text: text)
-            .keyboardType(decimal ? .decimalPad : .numberPad)
-            .multilineTextAlignment(.trailing)
-            .focused($focus, equals: field)
-            .padding(8)
-            .frame(width: 85)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.border))
-            .disabled(running)
-            .opacity(running ? 0.45 : 1)
-    }
-
-    private func optionsSection(_ snap: TimerSnapshot) -> some View {
-        section("オプション") {
-            settingRow("終了音") {
-                Toggle("終了音", isOn: Binding(get: { snap.sound }, set: { _ in timer.toggleSound() }))
-                    .labelsHidden()
-                    .tint(Palette.dark)
-            }
-            settingRow("バーの表示方向") {
-                Button(timer.config.directionLabel) { timer.toggleReverse() }
-                    .buttonStyle(CardButtonStyle(fillsWidth: false, padding: 10))
-            }
-            alarmRow
-            Text("Space：開始・停止　/　R：リセット（ハードウェアキーボード）")
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.secondary)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
-        }
-    }
-
-    @ViewBuilder
-    private var alarmRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            settingRow("アラーム（AlarmKit）") {
-                switch timer.alarmAuthorization {
-                case .authorized:
-                    Text("許可済み").foregroundStyle(Palette.secondary)
-                case .notDetermined:
-                    Button("許可する") {
-                        Task { await timer.requestAlarmAuthorization() }
-                    }
-                    .buttonStyle(CardButtonStyle(fillsWidth: false, padding: 10))
-                case .denied:
-                    Button("設定を開く") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }
-                    .buttonStyle(CardButtonStyle(fillsWidth: false, padding: 10))
-                }
-            }
-            Text(alarmExplanation)
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.secondary)
-        }
-    }
-
-    private var alarmExplanation: String {
-        switch timer.alarmAuthorization {
-        case .authorized:
-            return "タイマー/インターバルの終了はシステムのアラームとして鳴ります（消音・集中モード中も）。終了音 OFF の場合は無音の通知になります。"
-        case .notDetermined:
-            return "許可すると、消音・集中モード中でも終了時にアラームが鳴ります。"
-        case .denied:
-            return "未許可のため、終了は通常の通知でお知らせします（消音・集中モードでは鳴らない場合があります）。"
-        }
-    }
-
-    // MARK: - Editing
-
-    private func focusChanged(from old: Field?, to new: Field?) {
-        if let old {
-            if old.digitIndex != nil {
-                commitDigitsIfNeeded()
-            } else {
-                commitIntervalField(old)
+    private func wheel(_ unit: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
+        Picker(unit, selection: value) {
+            ForEach(Array(range), id: \.self) { number in
+                Text("\(number) \(unit)").tag(number)
             }
         }
-        if let new, let index = new.digitIndex {
-            editingDigits = true
-            digitsDirty = false
-            digitDraft = timer.snapshot.digits
-            // Emulates the HTML `select()` on focus: typing replaces the value;
-            // the old value stays visible as the placeholder.
-            digitDraft[index] = ""
-        }
-    }
-
-    /// HTML `start()` calls `commit()` first; mirror that before start/adjust.
-    private func commitPendingEdits() {
-        if let current = focus {
-            if current.digitIndex != nil {
-                commitDigitsIfNeeded()
-            } else {
-                commitIntervalField(current)
-            }
-        }
-        focus = nil
-    }
-
-    private func commitDigitsIfNeeded() {
-        defer {
-            editingDigits = false
-            digitsDirty = false
-        }
-        guard editingDigits, digitsDirty else { return }
-        let current = timer.snapshot.digits
-        let values = (0..<3).map { index in
-            Int(digitDraft[index]) ?? Int(current[index]) ?? 0
-        }
-        timer.commitDigits(hours: values[0], minutes: values[1], seconds: values[2])
-    }
-
-    private func commitIntervalField(_ field: Field) {
-        let config = timer.config
-        switch field {
-        case .work:
-            if let minutes = parseMinutes(workText), minutes * 60 != config.work {
-                timer.setInterval(workMinutes: minutes)
-            }
-        case .rest:
-            if let minutes = parseMinutes(restText), minutes * 60 != config.rest {
-                timer.setInterval(restMinutes: minutes)
-            }
-        case .cycles:
-            let value = Int(cyclesText.trimmingCharacters(in: .whitespaces)) ?? 1
-            if value != config.cycles {
-                timer.setInterval(cycles: value)
-            }
-        default:
-            break
-        }
-        syncIntervalTexts()
-    }
-
-    /// HTML: `Math.round(+value || 1)` minutes.
-    private func parseMinutes(_ text: String) -> Int? {
-        let normalized = text.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
-        guard let value = Double(normalized), value > 0 else { return 1 }
-        return Int(value.rounded())
-    }
-
-    private func syncIntervalTexts() {
-        let config = timer.config
-        if focus != .work { workText = minutesText(config.work) }
-        if focus != .rest { restText = minutesText(config.rest) }
-        if focus != .cycles { cyclesText = String(config.cycles) }
-    }
-
-    /// HTML shows `cfg.work / 60`, which can be fractional after a seconds-level edit.
-    private func minutesText(_ seconds: Int) -> String {
-        seconds % 60 == 0 ? String(seconds / 60) : String(format: "%.1f", Double(seconds) / 60)
+        .pickerStyle(.wheel)
+        .frame(maxWidth: .infinity)
     }
 }

@@ -28,8 +28,8 @@ as a fallback.
 ```bash
 cd visual-timer-ios
 
-# 1. Create the bundled sound (App/Resources/beep.wav, 820 Hz × 3 like the HTML beep())
-#    and the placeholder app icon. Python couldn't run in the Linux authoring session, so
+# 1. Create the bundled sounds (App/Resources/{beep,bell,chime,digital,soft}.wav; beep is the
+#    820 Hz × 3 of the HTML beep()) and the placeholder app icon. Python couldn't run in the Linux authoring session, so
 #    these files don't exist yet. Standard library only.
 python3 tools/generate_assets.py
 
@@ -99,7 +99,7 @@ App/                        App target: SwiftUI UI, TimerCoordinator, AlarmKit/n
 Widgets/                    Widget extension: widgets, ActivityKit Live Activity, AlarmKit Live Activity UI
 Shared/Sources/             Compiled into BOTH targets: App Group store, palette, bar views, attributes, App Intents
 Shared/TimerCore/           Swift package: pure TimerEngine state machine + tests
-tools/generate_assets.py    Generates beep.wav and the placeholder icon
+tools/generate_assets.py    Generates the bundled end sounds and the placeholder icon
 original/visual-timer.html  The HTML original
 SPEC.md                     Port specification (v1)
 IMPLEMENTATION_NOTES.md     What was built, design decisions, known risks / TODOs

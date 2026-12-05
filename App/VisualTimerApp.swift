@@ -24,8 +24,6 @@ struct VisualTimerApp: App {
         WindowGroup {
             ContentView()
                 .environment(coordinator)
-                // The HTML palette is a light design; keep it in Dark Mode too.
-                .preferredColorScheme(.light)
                 .task { coordinator.launch() }
         }
         .onChange(of: scenePhase) { _, phase in

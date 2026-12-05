@@ -37,6 +37,8 @@ final class TimerCoordinator {
         self.engine = store.loadEngine()
         self.alarms = AlarmKitScheduler(store: store)
         self.alarmAuthorization = alarms.authorization
+        // Alarms and notifications already scheduled keep the old sound until they are rebuilt.
+        SoundLibrary.shared.onSelectionChange = { [weak self] in self?.scheduleSync() }
     }
 
     var snapshot: TimerSnapshot { engine.snapshot(at: now) }
