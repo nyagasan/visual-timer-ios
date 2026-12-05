@@ -25,7 +25,7 @@ final class NotificationScheduler {
             content.threadIdentifier = "visual-timer"
             content.interruptionLevel = .timeSensitive
             if plan.playsSound {
-                content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: AlarmKitScheduler.soundName))
+                content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: SoundLibrary.shared.selectedFileName))
             }
             // Relative trigger computed from the absolute deadline right before adding.
             let trigger = UNTimeIntervalNotificationTrigger(

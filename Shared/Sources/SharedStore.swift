@@ -13,6 +13,8 @@ struct AlarmRecord: Codable, Equatable {
     var countdownID: UUID?
     var fixedIDs: [UUID]
     var paused: Bool
+    /// Sound file the alarms were scheduled with; a different current choice forces a rebuild.
+    var sound: String? = nil
 
     static let empty = AlarmRecord(token: "", countdownID: nil, fixedIDs: [], paused: false)
 

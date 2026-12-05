@@ -23,9 +23,6 @@ enum AlarmAuthorization: Equatable {
 ///   Live Activity switches to the paused presentation instead of disappearing.
 @MainActor
 final class AlarmKitScheduler {
-    /// 820 Hz × 3 beep (HTML `beep()`), bundled in the app target.
-    static let soundName = "beep.wav"
-
     private let manager = AlarmManager.shared
     private let store: SharedStore
 
@@ -60,7 +57,9 @@ final class AlarmKitScheduler {
     func apply(_ plan: AlertPlan, engine: TimerEngine) async {
         var record = store.alarmRecord
         let existing = currentAlarms()
-        let sameSession = !record.token.isEmpty && record.token == plan.token
+        let soundName = SoundLibrary.shared.selectedFileName
+        // A different sound than the one the alarms were scheduled with means "rebuild".
+        let sameSession = !record.token.isEmpty && record.token == plan.token && record.sound == soundName
         let countdownAlive = record.countdownID.map { existing[$0] != nil } ?? false
 
         guard let first = plan.alerts.first else {
@@ -84,7 +83,7 @@ final class AlarmKitScheduler {
             cancelAll()
             if first.startsCountdown, let id = await schedule(first, engine: engine) {
                 try? manager.pause(id: id)
-                store.alarmRecord = AlarmRecord(token: plan.token, countdownID: id, fixedIDs: [], paused: true)
+                store.alarmRecord = AlarmRecord(token: plan.token, countdownID: id, fixedIDs: [], paused: true, sound: soundName)
             }
             return
         }
@@ -111,7 +110,7 @@ final class AlarmKitScheduler {
 
         // Rebuild from scratch.
         cancelAll()
-        var newRecord = AlarmRecord(token: plan.token, countdownID: nil, fixedIDs: [], paused: false)
+        var newRecord = AlarmRecord(token: plan.token, countdownID: nil, fixedIDs: [], paused: false, sound: soundName)
         for alert in plan.alerts {
             guard let id = await schedule(alert, engine: engine) else { continue }
             if alert.startsCountdown {
@@ -181,7 +180,7 @@ final class AlarmKitScheduler {
             metadata: metadata,
             tintColor: Palette.selectedEdge
         )
-        let sound: AlertConfiguration.AlertSound = .named(Self.soundName)
+        let sound: AlertConfiguration.AlertSound = .named(SoundLibrary.shared.selectedFileName)
 
         let configuration: AlarmManager.AlarmConfiguration<VisualTimerAlarmMetadata>
         if alert.startsCountdown {
